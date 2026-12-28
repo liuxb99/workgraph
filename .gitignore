@@ -1,0 +1,5 @@
+workgraph.db
+*.bak_*
+__pycache__/
+api_*.log
+reports/

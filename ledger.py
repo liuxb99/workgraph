@@ -70,7 +70,7 @@ def _parse_iso(s):
 class Ledger:
     def __init__(self, path):
         self.path = path
-        self.db = sqlite3.connect(path, timeout=5.0, isolation_level=None)
+        self.db = sqlite3.connect(path, timeout=5.0, isolation_level=None, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=5000")
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -201,8 +201,9 @@ class Ledger:
     def release_lease(self, task_id, node, new_status="queued"):
         def fn(tx):
             tx.execute("DELETE FROM leases WHERE task_id=? AND node=?", (task_id, node))
-            tx.execute("UPDATE tasks SET status=?, lease_node=NULL, lease_expires_at=NULL, updated_at=? WHERE task_id=?",
-                       (new_status, now_iso(), task_id))
+            # never clobber a terminal status (done) with the release status
+            tx.execute("UPDATE tasks SET status=?, lease_node=NULL, lease_expires_at=NULL, updated_at=? "
+                       "WHERE task_id=? AND status NOT IN ('done')", (new_status, now_iso(), task_id))
             self._audit(tx, uuid.uuid4().hex, "lease_release", task_id, {"node": node, "status": new_status})
         self._tx(fn)
 
