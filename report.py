@@ -15,7 +15,12 @@ def api(path):
 def main():
     base = os.path.dirname(os.path.abspath(__file__))
     led = Ledger(os.path.join(base, "workgraph.db"))
-    mon = api("/monitor")
+    lines = [f"# 五節點自主研究進度報告 {datetime.now().strftime('%Y-%m-%d %H:%M')}", "", "## 五節點在線狀態"]
+    try:
+        mon = api("/monitor")
+    except Exception as e:
+        mon = {"nodes": [], "task_counts": {}, "active_leases": []}
+        lines.append(f"- API /monitor 失敗: {e}")
     tasks = led.query("SELECT task_id, owner_node, verifier_node, status, priority, title FROM tasks ORDER BY priority DESC")
     evidence = led.query("SELECT task_id, kind, uri FROM evidence")
     done = led.query("SELECT task_id FROM tasks WHERE status='done'")
@@ -34,8 +39,9 @@ def main():
         "",
         "## 五節點在線狀態",
     ]
-    for n in mon["nodes"]:
-        lines.append(f"- {n[0]}（{n[1]}，{n[2]}，GPU: {n[3] or '無'}）: {n[4]}，最後心跳: {n[5]}")
+    for n in mon.get("nodes", []):
+        lines.append(f"- {n['node_id']}: {n['state']} (heartbeat_source={n['heartbeat_source']}, "
+                     f"age={n['heartbeat_age_s']}s, last={n['last_heartbeat']}, fail_reason={n.get('fail_reason','')})")
     lines += ["", "## 任務狀態", "- 任務計數: " + json.dumps(mon["task_counts"], ensure_ascii=False),
               "- 活躍租約: " + json.dumps(mon["active_leases"], ensure_ascii=False)]
     for t in tasks:

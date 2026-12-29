@@ -2,11 +2,11 @@ import os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ledger import Ledger
 
-def test_ledger(tmp):
-    db = os.path.join(tmp, "wg.db")
+def test_ledger(tmp_path):
+    db = str(tmp_path / "wg.db")
     led = Ledger(db)
     # schema version
-    assert led.query("SELECT value FROM meta WHERE key='schema_version'")[0][0] == "1"
+    assert led.query("SELECT value FROM meta WHERE key='schema_version'")[0][0] == "3"
     # nodes
     led.upsert_node("UL7", "coordinator", "100.78.110.79", gpu="")
     led.upsert_node("MacStudio", "teacher", "100.82.174.58", gpu="Apple Metal")
