@@ -1,0 +1,13 @@
+{
+ "task_id": "agw-tela-video-qc",
+ "node": "ODA",
+ "source": "D:/triad/rounds/r1/smoke.mp4",
+ "frames_sampled": 5,
+ "mean_abs_frame_diff_gray": [
+  0.4487,
+  15.0843,
+  1.5217,
+  17.0861
+ ],
+ "note": "CPU baseline only; ghosting/identity needs human annotation"
+}
