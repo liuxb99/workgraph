@@ -1,0 +1,7 @@
+{
+ "task_id": "agw-ul7-hailo-benchmark",
+ "reviewer": "UL7",
+ "independent": false,
+ "basis": "evidence FPS measured on Hailo-10H; commit is real 40-hex in liuxb99/workgraph",
+ "note": "no independent reviewer connected (Mac/Claude NOT_CONNECTED); self-review only"
+}
