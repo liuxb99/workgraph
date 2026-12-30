@@ -1,70 +1,154 @@
-"""30-minute Traditional Chinese progress report (Section 13).
+"""AgentGoWork-authoritative 30-min report (replaces local WorkGraph ledger).
 
-Independent of Muse inference: pure ledger + API + tailscale + git.
-Writes reports/report_YYYYMMDD_HHMM.md under D:/triad/workgraph.
+Source of truth: origin/main sandbox/state.json (fetch first). Old WorkGraph
+SQLite/API data is historical only, never merged into new done counts.
+Done requires: real 40-hex commit, evidence retrievable at <commit>:<uri>
+from evidence.source_repo, recomputed sha256 match, verifier != owner and
+qc == PASS (self-review does not count as independent).
+Node mapping: MacStudio (tailscale cyliu99mac-studio) -> Mac.
+Reachability / service / worker heartbeat / task progress shown separately;
+missing or expired heartbeat -> STALE/UNKNOWN, never asserted OFFLINE.
 """
-import json, os, subprocess, sys, urllib.request
+import hashlib, json, os, subprocess, sys, time
 from datetime import datetime
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ledger import Ledger
+GIT = "C:/Program Files/Git/bin/git.exe"
+AGW = "D:/AgentGoWork"
+WORKGRAPH = "D:/triad/workgraph"
+REPORTS = os.path.join(WORKGRAPH, "reports")
+PREV = os.path.join(REPORTS, "_prev_state.json")
 
-def api(path):
-    return json.loads(urllib.request.urlopen("http://127.0.0.1:7701" + path, timeout=10).read())
+
+def git(repo, *args, check=False):
+    r = subprocess.run([GIT, "-C", repo, *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"git {args}: {r.stderr}")
+    return r
+
+
+def remote_state():
+    git(AGW, "fetch", "origin", "main")
+    out = git(AGW, "show", "origin/main:sandbox/state.json")
+    return json.loads(out.stdout)
+
+
+def evidence_ok(t):
+    """Return (ok, detail) for a task in verifying/done."""
+    ev = t.get("evidence") or {}
+    commit, uri, want = t.get("commit"), ev.get("uri"), ev.get("sha256")
+    if not commit or len(commit) != 40 or not uri or not want or len(want) != 64:
+        return False, "missing/invalid commit or evidence sha256"
+    repo = ev.get("source_repo") or "liuxb99/workgraph"
+    local = {"liuxb99/workgraph": WORKGRAPH}.get(repo)
+    if not local:
+        return False, f"source_repo {repo} has no local clone"
+    r = git(local, "show", f"{commit}:{uri}")
+    if r.returncode != 0:
+        return False, f"evidence not retrievable at {commit}:{uri}"
+    got = hashlib.sha256(r.stdout.encode()).hexdigest()
+    return got == want, f"sha256 {got[:12]}.. {'match' if got == want else 'MISMATCH'} ({repo}:{uri})"
+
+
+def node_health():
+    """Separate dimensions. Heartbeat: none published by AgentGoWork yet."""
+    health = {}
+    try:
+        ts = subprocess.run(["tailscale", "status"], capture_output=True, text=True).stdout
+    except Exception:
+        ts = ""
+    mapping = {"cyliu99mac-studio": "Mac", "desktop-ul7v2vv": "UL7",
+               "desktop-58rhj07": "ODA", "debian": "Debian", "debian-1": "Debian"}
+    for line in ts.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] in mapping:
+            name = mapping[parts[1]]
+            h = health.setdefault(name, {})
+            h["reachable"] = "offline" not in line
+            h["tailscale"] = "active" if "active" in line else "seen (not active)"
+    for n in ("UL7", "ODA", "O87", "Mac", "Debian"):
+        h = health.setdefault(n, {})
+        h.setdefault("reachable", "UNKNOWN")
+        h["service"] = "UNKNOWN"
+        h["heartbeat"] = "UNKNOWN"
+        h["task_progress"] = "UNKNOWN"
+    return health
+
 
 def main():
-    base = os.path.dirname(os.path.abspath(__file__))
-    led = Ledger(os.path.join(base, "workgraph.db"))
-    lines = [f"# 五節點自主研究進度報告 {datetime.now().strftime('%Y-%m-%d %H:%M')}", "", "## 五節點在線狀態"]
+    now = datetime.now().strftime("%Y%m%d_%H%M")
+    st = remote_state()
+    tasks = st.get("tasks", {})
+    health = node_health()
+    for t in tasks.values():
+        h = health.setdefault(t["owner"], {})
+        h["task_progress"] = f"{t['status']}"
+    for n in health:
+        if health[n].get("task_progress") == "UNKNOWN":
+            health[n]["task_progress"] = "no active task"
+    details = {}
+    for tid, t in tasks.items():
+        if t["status"] in ("verifying", "done"):
+            ok, detail = evidence_ok(t)
+            independent = t["status"] == "done" and t.get("qc") == "PASS" \
+                and t.get("verifier") and t["verifier"] != t["owner"] and ok
+            details[tid] = {"evidence_ok": ok, "detail": detail,
+                            "independent_pass": independent,
+                            "self_review": t.get("verifier") == t["owner"]}
+    prev = {}
+    if os.path.exists(PREV):
+        try:
+            prev = json.load(open(PREV, encoding="utf-8")).get("tasks", {})
+        except Exception:
+            prev = {}
+    delta = []
+    for tid, t in tasks.items():
+        p = prev.get(tid)
+        if not p or p.get("status") != t["status"] or p.get("qc") != t.get("qc"):
+            delta.append(f"{tid}: {p.get('status') if p else 'new'} -> {t['status']} "
+                         f"commit={str(t.get('commit'))[:8]} qc={t.get('qc')}")
+    json.dump({"tasks": tasks}, open(PREV, "w", encoding="utf-8"), indent=1)
+    hist = ""
     try:
-        mon = api("/monitor")
+        import sqlite3
+        conn = sqlite3.connect(f"file:{WORKGRAPH}/workgraph.db?mode=ro", uri=True)
+        rows = conn.execute("SELECT status, COUNT(*) FROM tasks GROUP BY status").fetchall()
+        hist = "歷史 WorkGraph(SQLite, 不計入): " + ", ".join(f"{s}={c}" for s, c in rows)
     except Exception as e:
-        mon = {"nodes": [], "task_counts": {}, "active_leases": []}
-        lines.append(f"- API /monitor 失敗: {e}")
-    tasks = led.query("SELECT task_id, owner_node, verifier_node, status, priority, title FROM tasks ORDER BY priority DESC")
-    evidence = led.query("SELECT task_id, kind, uri FROM evidence")
-    done = led.query("SELECT task_id FROM tasks WHERE status='done'")
-    try:
-        ts = subprocess.run(["tailscale", "status"], capture_output=True, text=True, timeout=10).stdout
-    except Exception as e:
-        ts = f"(tailscale status 失敗: {e})"
-    try:
-        git_log = subprocess.run(["C:/Program Files/Git/bin/git.exe", "log", "--oneline", "-5"],
-                                 cwd=base, capture_output=True, text=True).stdout
-    except Exception as e:
-        git_log = f"(git 失敗: {e})"
-    audit_ok, _ = led.verify_audit_chain()
-    lines = [
-        f"# 五節點自主研究進度報告 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-        "",
-        "## 五節點在線狀態",
-    ]
-    for n in mon.get("nodes", []):
-        lines.append(f"- {n['node_id']}: {n['state']} (heartbeat_source={n['heartbeat_source']}, "
-                     f"age={n['heartbeat_age_s']}s, last={n['last_heartbeat']}, fail_reason={n.get('fail_reason','')})")
-    lines += ["", "## 任務狀態", "- 任務計數: " + json.dumps(mon["task_counts"], ensure_ascii=False),
-              "- 活躍租約: " + json.dumps(mon["active_leases"], ensure_ascii=False)]
-    for t in tasks:
-        lines.append(f"- {t[0]} | {t[1]} → 驗收 {t[2]} | {t[3]} | P{t[4]} | {t[5]}")
-    lines += ["", "## 本輪成果", f"- 獨立驗收通過（done）: {len(done)} 項",
-              f"- 證據記錄: {len(evidence)} 項",
-              f"- 審計鏈: {'通過' if audit_ok else '失敗'}",
-              f"- 24 小時驗收目標: 需 ≥4 項 done，證據完整率 100%，受保護服務中斷 0 次",
-              "", "## Git", git_log.strip() or "(無)",
-              "", "## Tailscale", ts.strip()[:2000],
-              "", "## 失敗及阻塞", "- (見帳本 failure_reason 欄位)",
-              "", "## 下一步", "- Phase 3：研究價值評估（價值/成功率/可驗證性/成本/重複度）",
-              "- Phase 4：跨節點交接 O87 → Mac → O87、ODA → Debian → ODA",
-              "- Phase 5：知識圖譜（deps/evidence/audit 關聯已在）",
-              "- Phase 6：五節點統一監控 + 故障恢復（sweep/heartbeat/backup 已在）",
-              "- Phase 7：逐步接入 Mac/ODA/O87/Debian，啟動 24 小時自主研究驗收"]
-    outdir = os.path.join(base, "reports")
-    os.makedirs(outdir, exist_ok=True)
-    path = os.path.join(outdir, "report_" + datetime.now().strftime("%Y%m%d_%H%M") + ".md")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
-    led.db.close()
-    print(path)
+        hist = f"歷史 WorkGraph(SQLite): unreadable ({e})"
+    lines = []
+    lines.append(f"# AgentGoWork 報告 {now}（來源: origin/main sandbox/state.json）")
+    lines.append("## 節點（MacStudio->Mac 映射；心跳缺失=UNKNOWN 不宣稱 OFFLINE）")
+    for n, h in sorted(health.items()):
+        lines.append(f"- {n}: reachable={h.get('reachable')} service={h.get('service')} "
+                     f"heartbeat={h.get('heartbeat')} progress={h.get('task_progress')}")
+    lines.append("## 任務驗收（done 需 commit+證據+SHA256+獨立審查）")
+    for tid, t in sorted(tasks.items()):
+        d = details.get(tid)
+        if d:
+            lines.append(f"- {tid}: {t['status']} owner={t['owner']} verifier={t['verifier']} "
+                         f"commit={str(t.get('commit'))[:8]} evidence_ok={d['evidence_ok']} "
+                         f"independent_pass={d['independent_pass']} self_review={d['self_review']} "
+                         f"[{d['detail']}]")
+        else:
+            lines.append(f"- {tid}: {t['status']} owner={t['owner']} verifier={t['verifier']}")
+    lines.append("## 驗收口徑提醒")
+    lines.append("- MobileNet benchmark (agw-ul7-hailo-benchmark) != ONE baseline (agw-one-qc-baseline, 待 Mac 獨立審查)")
+    lines.append("- CPU 抽幀/frame-diff (agw-tela-video-qc, agw-oda-video-qc-2) = 接入測試, != TELA 畫質驗收")
+    lines.append(f"## 本次新增變化: {len(delta)}")
+    for d in delta:
+        lines.append(f"- {d}")
+    lines.append(hist)
+    os.makedirs(REPORTS, exist_ok=True)
+    path = os.path.join(REPORTS, f"report_{now}.md")
+    open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    ind = sum(1 for d in details.values() if d["independent_pass"])
+    summary = (f"UL7|AgentGoWork|delta={len(delta)}|independent_done={ind}|"
+               f"verifying={sum(1 for t in tasks.values() if t['status']=='verifying')}|"
+               f"queued={sum(1 for t in tasks.values() if t['status']=='queued')}||"
+               f"變化: {'; '.join(delta[:3]) if delta else '無'}")
+    print(summary[:300])
+    print(f"report: {path}")
+
 
 if __name__ == "__main__":
     main()
