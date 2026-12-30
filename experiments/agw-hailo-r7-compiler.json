@@ -1,0 +1,14 @@
+{
+ "task_id": "agw-hailo-r7-compiler",
+ "node": "UL7",
+ "device": "Hailo-10H",
+ "hailortcli": [
+  "",
+  "=======",
+  "Summary"
+ ],
+ "fps_lines": [
+  "mobilenet_v1: FPS: 1106.63"
+ ],
+ "timestamp_utc": "2026-12-30T17:39:27Z"
+}
