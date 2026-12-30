@@ -1,0 +1,14 @@
+{
+ "task_id": "agw-ul7-hailo-benchmark",
+ "node": "UL7",
+ "device": "Hailo-10H",
+ "hailortcli": [
+  "",
+  "=======",
+  "Summary"
+ ],
+ "fps_lines": [
+  "mobilenet_v1: FPS: 1107.27"
+ ],
+ "timestamp_utc": "2026-12-30T16:44:03Z"
+}
