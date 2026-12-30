@@ -1,0 +1,14 @@
+{
+ "task_id": "agw-hailo-r4-doc-recog",
+ "node": "UL7",
+ "device": "Hailo-10H",
+ "hailortcli": [
+  "",
+  "=======",
+  "Summary"
+ ],
+ "fps_lines": [
+  "mobilenet_v1: FPS: 1124.90"
+ ],
+ "timestamp_utc": "2026-12-30T17:37:48Z"
+}
