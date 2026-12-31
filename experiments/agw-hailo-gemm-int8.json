@@ -1,0 +1,14 @@
+{
+ "task_id": "agw-hailo-gemm-int8",
+ "node": "UL7",
+ "device": "Hailo-10H",
+ "hailortcli": [
+  "",
+  "=======",
+  "Summary"
+ ],
+ "fps_lines": [
+  "mobilenet_v1: FPS: 1205.71"
+ ],
+ "timestamp_utc": "2026-12-31T05:03:57Z"
+}
